@@ -1,18 +1,22 @@
-# perceptual-audfprint
+# audfprint
+
+Version 0.1.0
 
 Rust audio landmark extraction using the default audfprint spectral peak settings.
+
+[**Benchmark results**](#performance) · **9.23× to 12.78× speedup** over the reference across 4 inputs. Rust used **89.17% to 92.18% less time** per call. All 4 outputs matched.
 
 ## Usage
 
 Add the library to a Rust project with Cargo.
 
 ```sh
-cargo add --git https://github.com/3esmit/perceptual-audfprint.git perceptual-audfprint
+cargo add --git https://github.com/3esmit/rust-audfprint.git --branch codex/hash-compatibility-benchmarks audfprint
 ```
 
 ```rust
 let silence = vec![0u8; 11025 * 2 * 8];
-let signature = perceptual_audfprint::hash(&silence).unwrap();
+let signature = audfprint::hash(&silence).unwrap();
 ```
 
 Pass nonempty, headerless mono PCM at 11,025 Hz as signed little-endian 16-bit samples. The byte count must be even.
@@ -25,34 +29,32 @@ Each 512-sample analysis window advances by 256 samples. A code combines the ini
 
 The implementation uses only the Rust standard library. It reproduces the centered Hann window, the real 512-point FFT, the scaled magnitude calculation and the pairwise sum used by audfprint with NumPy 2.3.5. These choices affect the selected bins when an isolated impulse has a nearly flat spectrum.
 
-Regression tests use audfprint `cb03ba99` with NumPy 2.3.5 and SciPy 1.17.0 on Linux x86-64. Different math libraries or NumPy builds can change rounding at tied peaks. See the [pocketfft notice](THIRD_PARTY.md) for the fixed-size FFT adaptation.
+The reference uses audfprint with NumPy 2.3.5 and SciPy 1.17.0 on Linux x86-64. Different math libraries or NumPy builds can change rounding at tied peaks. See the [pocketfft notice](THIRD_PARTY.md) for the fixed-size FFT adaptation.
 
-## Implementation notes
+## Performance
 
-The real FFT alternates between two fixed buffers and computes magnitudes in its final pass. Rust applies the onset filter in place across 256 bins, keeping one delay value per bin. The Nyquist bin still affects the global noise floor and mean, as in audfprint, but skipping its filter step saves work because it can never become a landmark.
+Times are medians per call. **Time vs. reference** shows the percentage of time saved or added. **Speedup** is reference time divided by Rust time. Values above 1× favor Rust.
 
-### Lossless index storage
+### `hash` vs. audfprint
 
-The 20-bit landmark fits in three bytes. Keeping the full four-byte frame index gives seven bytes per pair instead of eight. Restore the code to 32 bits before matching. Round-trip checks recovered every tested value. This is an optional storage format. The public API and hashing cost are unchanged.
+| Input | Time vs. reference | Speedup | Rust (µs) | Reference (µs) |
+| --- | ---: | ---: | ---: | ---: |
+| 4 s noise | **91.25% less** | 11.43× | 2,929.885 | 33,498.592 |
+| 8 s filtered noise | **92.18% less** | 12.78× | 5,285.103 | 67,546.442 |
+| 8 s gated noise | **92.17% less** | 12.77× | 4,891.643 | 62,467.851 |
+| 16 s mixed noise | **89.17% less** | 9.23× | 10,579.128 | 97,640.576 |
 
-## Performance and resource use
+<details>
+<summary>hash — latency, throughput, CPU, memory, allocations and I/O</summary>
 
-The v7 run checked all 4 cases below against freshly executed references and the v6 outputs. The v6 column gives the earlier Rust median for the same input. The two runs were independent, so changes between releases also reflect machine load.
+Each row uses 51 warm Rust calls and 21 reference calls. CPU is mean process time per call. Peak RSS includes the input, libraries and runtime. PSS counts a proportional share of resident pages. VM includes virtual reservations.
 
-Tests used Rust 1.90.0 in release mode on Linux x86-64 with an Intel Xeon Platinum 8370C. Each process ran on one logical CPU. Different cases could run concurrently. Times are per call. The inputs are mono PCM at 11,025 Hz in signed 16-bit samples.
-
-CPU is mean process time per call. Peak RSS includes the input, libraries and runtime. PSS counts a proportional share of resident pages. VM includes virtual reservations. Rust used one thread.
-
-### `hash` and audfprint cb03ba99
-
-All 4 outputs matched. Rust had a lower median in 4 of 4 cases. Each row uses 51 warm Rust calls and 21 reference calls. A ratio above 1 favors Rust.
-
-| Input | v6 µs | v7 µs | v7 p95 µs | Ref µs | Ref p95 µs | Ref / Rust | Calls/s |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 4 s noise | 1295.4 | 2929.9 | 4257.5 | 33,499 | 55,724 | 11.433× | 341.3 |
-| 8 s filtered noise | 2597.2 | 5285.1 | 6503.6 | 67,546 | 106,635 | 12.781× | 189.2 |
-| 8 s gated noise | 2332.3 | 4891.6 | 5928.7 | 62,468 | 70,996 | 12.770× | 204.4 |
-| 16 s mixed noise | 5062.7 | 10,579 | 12,891 | 97,641 | 226,573 | 9.230× | 94.53 |
+| Input | Rust p95 µs | Ref p95 µs | Rust calls/s |
+| --- | ---: | ---: | ---: |
+| 4 s noise | 4257.5 | 55,724 | 341.3 |
+| 8 s filtered noise | 6503.6 | 106,635 | 189.2 |
+| 8 s gated noise | 5928.7 | 70,996 | 204.4 |
+| 16 s mixed noise | 12,891 | 226,573 | 94.53 |
 
 | Input | CPU µs | Ref CPU µs | Peak RSS MiB | Ref RSS MiB | End PSS MiB | Peak VM MiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -60,9 +62,6 @@ All 4 outputs matched. Rust had a lower median in 4 of 4 cases. Each row uses 51
 | 8 s filtered noise | 5270.9 | 50,142 | 3.06 | 85.62 | 2.30 | 8.33 |
 | 8 s gated noise | 5323.1 | 45,176 | 3.07 | 85.70 | 2.32 | 8.34 |
 | 16 s mixed noise | 12,567 | 90,529 | 4.09 | 89.09 | 3.33 | 9.43 |
-
-<details>
-<summary>Rust allocations, throughput and operating system counters</summary>
 
 Each heap column is in bytes. The allocation counts separate new allocations and reallocations. Growth sums requests plus positive resize increments. Output is live heap held by the returned value.
 
@@ -105,22 +104,23 @@ Disk traffic, block I/O operations and scheduling counters below cover the full 
 <details>
 <summary>Measurement method</summary>
 
-The Rust timer covers the public call on in-memory input after five warm-ups. It excludes startup, input loading, result checks and destruction. First call reports one cold measurement. A separate CPU batch includes result destruction. Calls/s is the reciprocal of the median. The p95 column uses nearest rank.
+Tests used Rust 1.90.0 in release mode on Linux x86-64 with an Intel Xeon Platinum 8370C. Each process used one logical CPU. Different inputs could run concurrently.
 
-A separate Rust executable records live heap bytes above the pre-call baseline. The input, stack space and allocator overhead are excluded. All 11 warm allocation checks agreed. Exact agreement applies to the cases and reference versions shown.
+The inputs are mono PCM at 11,025 Hz in signed 16-bit samples.
 
-</details>
+The Rust timer covers the public call on in-memory input after five warm-ups. It excludes startup, input loading, result checks and destruction. The CPU batch includes result destruction. Calls/s is the reciprocal of the median. The p95 column uses nearest rank.
 
-<details>
-<summary>Other implementations in the earlier benchmark</summary>
-
-The following timings come from the previous comparison on its standard input. They are kept separate because the measurement sessions and some output formats differ.
-
-| Earlier input | Implementation | Median µs | p95 µs | Output or scope |
-| --- | --- | ---: | ---: | ---: |
-| Filtered noise (8s, 11025 Hz) | audfprint fbc5baaa + librosa 0.11.0 | 12,234 | 13,977 | 101 of 126 pairs in common |
+A separate Rust executable measures live heap bytes above the pre-call baseline. Input, stack space and allocator overhead are excluded. All 11 warm allocation checks agreed. Exact agreement applies to the inputs and reference profiles shown.
 
 </details>
+
+## Implementation notes
+
+The real FFT alternates between two fixed buffers and computes magnitudes in its final pass. Rust applies the onset filter in place across 256 bins, keeping one delay value per bin. The Nyquist bin affects the global noise floor and mean, as in audfprint, but skipping its filter step saves work because it can never become a landmark.
+
+### Lossless index storage
+
+The 20-bit landmark fits in three bytes. Keeping the full four-byte frame index gives seven bytes per pair instead of eight. Restore the code to 32 bits before matching.
 
 ## Development
 
@@ -132,4 +132,4 @@ Run `cargo test --all-features` with Rust 1.90 or later.
 
 ## Origin and license
 
-Original Rust implementation at revision `cf2593cf24a7f5633393ce2afda87690086749eb`. See [AGPL-3.0-or-later](https://github.com/3esmit/perceptual-audfprint/blob/b8ff41796552b7505b3bb58a06a411e819568579/LICENSE).
+This Rust implementation is licensed under [AGPL-3.0-or-later](https://github.com/3esmit/rust-audfprint/blob/main/LICENSE).
