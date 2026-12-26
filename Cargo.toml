@@ -6,6 +6,3 @@ rust-version = "1.90"
 description = "Rust audio landmark extraction using the default audfprint spectral peak settings."
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/3esmit/perceptual-audfprint"
-
-[dependencies]
-rustfft = "6.4"

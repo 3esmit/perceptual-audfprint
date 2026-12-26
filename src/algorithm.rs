@@ -1,13 +1,12 @@
 //! Spectral landmarks compatible with Dan Ellis's audfprint Analyzer defaults.
 //! Each hash encodes the first frequency, signed frequency change and frame lag.
 
-use rustfft::{num_complex::Complex, FftPlanner};
-use std::f64::consts::TAU;
+use crate::fft::{magnitudes, N as FFT, WINDOW};
 
-const FFT: usize = 512;
 const HOP: usize = 256;
 const BINS: usize = FFT / 2;
 type Spectrum = [f64; BINS];
+type FullSpectrum = [f64; BINS + 1];
 
 /// Return sorted, unique [frame, 20-bit landmark] pairs from mono 11,025 Hz PCM.
 pub fn hash(pcm: &[i16]) -> Vec<[u32; 2]> {
@@ -18,47 +17,50 @@ pub fn hash(pcm: &[i16]) -> Vec<[u32; 2]> {
     landmarks(&peaks(&spectrogram(pcm)))
 }
 
-fn spectrogram(pcm: &[i16]) -> Vec<Spectrum> {
-    let fft = FftPlanner::<f64>::new().plan_fft_forward(FFT);
-    let mut scratch = vec![Complex::default(); fft.get_inplace_scratch_len()];
-    let mut frame = [Complex::default(); FFT];
-    // The reference uses the interior of a symmetric 514-sample Hann window.
-    let window: [f64; FFT] =
-        std::array::from_fn(|i| 0.5 - 0.5 * (TAU * (i + 1) as f64 / (FFT + 1) as f64).cos());
+// NumPy computes pairwise sums in blocks of 128 with eight independent
+// accumulators. This order matters for spectra with nearly equal bins.
+fn pairwise(values: &[f64]) -> f64 {
+    if values.len() > 128 {
+        let (left, right) = values.split_at(values.len() / 16 * 8);
+        return pairwise(left) + pairwise(right);
+    }
+    let mut lanes = [0.0; 8];
+    let mut chunks = values.chunks_exact(8);
+    for block in &mut chunks {
+        for (sum, x) in lanes.iter_mut().zip(block) {
+            *sum += x;
+        }
+    }
+    let [a, b, c, d, e, f, g, h] = lanes;
+    let total = ((a + b) + (c + d)) + ((e + f) + (g + h));
+    chunks.remainder().iter().fold(total, |sum, x| sum + x)
+}
+
+fn spectrogram(pcm: &[i16]) -> Vec<FullSpectrum> {
     let mut spectra = Vec::with_capacity(pcm.len() / HOP + 1);
-    let mut nyquist = Vec::with_capacity(spectra.capacity());
-    let mut max = 0.0_f64;
+    let window = &*WINDOW;
     for center in (0..=pcm.len()).step_by(HOP) {
         // Reflect at either end without duplicating the boundary samples.
-        for i in 0..FFT {
+        let frame = std::array::from_fn(|i| {
             let index = (center + i).abs_diff(FFT / 2);
             let index = if index < pcm.len() {
                 index
             } else {
                 2 * (pcm.len() - 1) - index
             };
-            frame[i] = Complex::new(pcm[index] as f64 / 32768.0 * window[i], 0.0);
-        }
-        fft.process_with_scratch(&mut frame, &mut scratch);
-        let spectrum: Spectrum = std::array::from_fn(|i| frame[i].norm());
-        let last = frame[BINS].norm();
-        max = spectrum.iter().copied().fold(max.max(last), f64::max);
-        spectra.push(spectrum);
-        nyquist.push(last);
+            f64::from(pcm[index]) / 32768.0 * window[i]
+        });
+        spectra.push(magnitudes(frame));
     }
 
     // Nyquist contributes to the global floor and mean, but cannot fit an
-    // eight-bit bin. Drop it before filtering each bin along the time axis.
-    let floor = max / 1e6;
-    let mut sum = 0.0;
-    for (spectrum, last) in spectra.iter_mut().zip(nyquist) {
-        for value in spectrum {
-            *value = value.max(floor).ln();
-            sum += *value;
-        }
-        sum += last.max(floor).ln();
+    // eight-bit bin. Keep it as padding instead of allocating a second copy.
+    let levels = spectra.as_flattened_mut();
+    let floor = levels.iter().copied().fold(0.0_f64, f64::max) / 1e6;
+    for value in levels.iter_mut() {
+        *value = value.max(floor).ln();
     }
-    let mean = sum / (spectra.len() * (BINS + 1)) as f64;
+    let mean = pairwise(levels) / levels.len() as f64;
     let mut state = [0.0; BINS];
     for spectrum in &mut spectra {
         for (value, delay) in spectrum.iter_mut().zip(&mut state) {
@@ -71,7 +73,7 @@ fn spectrogram(pcm: &[i16]) -> Vec<Spectrum> {
 }
 
 // On a plateau take the rightmost bin, including the end of the spectrum.
-fn maxima(s: &Spectrum) -> impl Iterator<Item = usize> + '_ {
+fn maxima(s: &FullSpectrum) -> impl Iterator<Item = usize> + '_ {
     (0..BINS).filter(|&i| (i == 0 || s[i] >= s[i - 1]) && (i + 1 == BINS || s[i] > s[i + 1]))
 }
 
@@ -81,7 +83,7 @@ fn spread(mask: &mut Spectrum, gaussian: &Spectrum, bin: usize, level: f64) {
     }
 }
 
-fn initial_mask(s: &Spectrum, gaussian: &Spectrum) -> Spectrum {
+fn initial_mask(s: &FullSpectrum, gaussian: &Spectrum) -> Spectrum {
     let mut mask = [0.0; BINS];
     for bin in maxima(s) {
         spread(&mut mask, gaussian, bin, s[bin]);
@@ -89,7 +91,7 @@ fn initial_mask(s: &Spectrum, gaussian: &Spectrum) -> Spectrum {
     mask
 }
 
-fn peaks(spectra: &[Spectrum]) -> Vec<Vec<usize>> {
+fn peaks(spectra: &[FullSpectrum]) -> Vec<Vec<usize>> {
     let decay = 1.0 - 0.01 * (20.0 * (HOP as f64 / 352.8).sqrt() / 35.0);
     let gaussian = std::array::from_fn(|i| (-0.5 * (i as f64 / 30.0).powi(2)).exp());
     let mut initial = spectra[0];
@@ -169,6 +171,39 @@ mod tests {
         assert!(hash(&[]).is_empty());
         assert!(hash(&[123; 511]).is_empty());
         assert!(hash(&[0; 11025]).is_empty());
+    }
+
+    #[test]
+    fn matches_analyzer_on_isolated_impulses() {
+        // Analyzer.wavfile2hashes with NumPy 2.3.5 and SciPy 1.17.0.
+        // The FFT magnitudes of a single impulse are mathematically flat.
+        let mut pcm = [0; 10500];
+        for index in (256..pcm.len()).step_by(4511) {
+            pcm[index] = 24576;
+        }
+        assert_eq!(
+            hash(&pcm),
+            [
+                [1, 1044498],
+                [1, 1047331],
+                [1, 1047523],
+                [19, 1047313],
+                [19, 1047505],
+                [19, 1047633],
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_peak_ties_across_a_long_train_of_impulses() {
+        let mut pcm = vec![0; 8 * 11025];
+        for index in (300..pcm.len()).step_by(8192) {
+            pcm[index] = 24576;
+        }
+        let pairs = hash(&pcm);
+        assert_eq!(pairs.len(), 222);
+        assert_eq!(pairs[0], [1, 901152]);
+        assert_eq!(pairs[221], [290, 667296]);
     }
 
     #[test]
