@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod algorithm;
+mod fft;
 
 /// Return sorted, unique pairs of frame index and 20-bit landmark.
 ///
