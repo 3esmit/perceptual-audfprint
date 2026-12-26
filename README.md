@@ -4,7 +4,11 @@ Version 0.1.0
 
 Rust audio landmark extraction using the default audfprint spectral peak settings.
 
-[**Benchmark results**](#performance) · **9.23× to 12.78× speedup** over the reference across 4 inputs. Rust used **89.17% to 92.18% less time** per call. All 4 outputs matched.
+| Reference | Median time saved | Speedup range | Rust faster | Exact matches |
+| --- | ---: | ---: | ---: | ---: |
+| audfprint | **91.71%** | 9.23×–12.78× | 4/4 | 4/4 |
+
+Each case counts equally in the median. [See per-input timings and resource use](#performance).
 
 ## Usage
 
@@ -33,7 +37,7 @@ The reference uses audfprint with NumPy 2.3.5 and SciPy 1.17.0 on Linux x86-64. 
 
 ## Performance
 
-Times are medians per call. **Time vs. reference** shows the percentage of time saved or added. **Speedup** is reference time divided by Rust time. Values above 1× favor Rust.
+Times are medians per call. Time saved is the difference between the reference and Rust times divided by the reference time. Speedup is the reference time divided by the Rust time. Values above 1× favor Rust.
 
 ### `hash` vs. audfprint
 
