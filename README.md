@@ -138,6 +138,17 @@ The 20-bit landmark fits in three bytes. Keeping the full four-byte frame index 
 
 Run `cargo test --all-features` with Rust 1.90 or later.
 
+The 512 Hann samples and 192 pairs of FFT rotation coefficients in `src/fft.bin` are little-endian `f64` values. Using one table prevents platform differences in trigonometric rounding from changing the ordering of nearly tied peaks. Building the crate uses the checked-in file.
+
+To regenerate and verify the table, run these commands on the reference host (Linux x86-64, glibc 2.41, Rust 1.90.0). Other math libraries can produce different coefficients.
+
+```sh
+mkdir -p target
+rustc --edition=2021 -O tools/generate_fft.rs -o target/generate_fft
+target/generate_fft > target/fft.bin
+cmp src/fft.bin target/fft.bin
+```
+
 ## References
 
 - <https://github.com/dpwe/audfprint>
