@@ -35,6 +35,14 @@ The implementation uses only the Rust standard library. It reproduces the center
 
 The reference uses audfprint with NumPy 2.3.5 and SciPy 1.17.0 on Linux x86-64. Different math libraries or NumPy builds can change rounding at tied peaks. See the [pocketfft notice](THIRD_PARTY.md) for the fixed-size FFT adaptation.
 
+## Release builds
+
+The [release workflow](.github/workflows/release.yml) builds and tests this package with Rust 1.90.0 on Linux and macOS (x86-64 and ARM64) and Windows (x86-64 MSVC). Pull requests and manual runs produce one archive per target in GitHub Actions.
+
+Every target uses the same generated `Cargo.lock` for a given run. Each archive contains the source tree and lockfile in `source/`, the library and its Rust dependencies in `lib/`, and the compiler details in `rustc.txt`. Prebuilt `.rlib` files require the matching target and Rust toolchain. To rebuild from source, run `cargo build --release --locked --all-features` in `source/`.
+
+Pushing a new tag matching the package version (for example, `v1.2.3` for version `1.2.3`) creates a draft GitHub release with all five archives and `SHA256SUMS` after all builds pass. Review the draft before publishing.
+
 ## Performance
 
 Times are medians per call. Time saved is the difference between the reference and Rust times divided by the reference time. Speedup is the reference time divided by the Rust time. Values above 1× favor Rust.
@@ -129,6 +137,17 @@ The 20-bit landmark fits in three bytes. Keeping the full four-byte frame index 
 ## Development
 
 Run `cargo test --all-features` with Rust 1.90 or later.
+
+The 512 Hann samples and 192 pairs of FFT rotation coefficients in `src/fft.bin` are little-endian `f64` values. Using one table prevents platform differences in trigonometric rounding from changing the ordering of nearly tied peaks. Building the crate uses the checked-in file.
+
+To regenerate and verify the table, run these commands on the reference host (Linux x86-64, glibc 2.41, Rust 1.90.0). Other math libraries can produce different coefficients.
+
+```sh
+mkdir -p target
+rustc --edition=2021 -O tools/generate_fft.rs -o target/generate_fft
+target/generate_fft > target/fft.bin
+cmp src/fft.bin target/fft.bin
+```
 
 ## References
 
